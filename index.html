@@ -257,11 +257,12 @@ function initAudio(){
   if(!ctx){const AC=window.AudioContext||window.webkitAudioContext;ctx=new AC();
     comp=ctx.createDynamicsCompressor();comp.threshold.value=-3;comp.knee.value=0;comp.ratio.value=20;comp.attack.value=.001;comp.release.value=.06;comp.connect(ctx.destination);
     master=ctx.createGain();master.connect(comp);
-    try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+    setSession('playback')
     const b=ctx.createBuffer(1,1,22050),s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);s.start(0)}
   master.gain.value=M?0:gainOf();
   if(ctx.state!=='running')ctx.resume().catch(()=>{});
 }
+function setSession(t){try{if(navigator.audioSession)navigator.audioSession.type=t}catch(e){}}
 function setMute(v){M=v;if(master)master.gain.value=M?0:gainOf();ui()}
 function voice(t,lvl){
   const p=TONES[S.snd],o=ctx.createOscillator(),g=ctx.createGain(),pk=[1,.6,.3][lvl]*(p.w==='square'?.4:1);
@@ -507,13 +508,23 @@ async function micTick(){
   catch(e){}finally{if(mic)mic.busy=false}
 }
 function micMeter(){if(!mic)return;$('meterI').style.width=Math.max(0,Math.min(100,Math.round((20*Math.log10(mic.lvl+1e-6)+60)/60*100)))+'%';mic.raf=requestAnimationFrame(micMeter)}
+const BLOCKED='Le micro est bloqué à l\'intérieur de Claude. Ouvre la version autonome de l\'appli pour l\'utiliser, ou choisis un fichier.';
+function micError(e){const n=e&&e.name||'';
+  if(inFrame)return BLOCKED;
+  if(n==='NotAllowedError'||n==='SecurityError')return 'Le navigateur a refusé le micro. Sur iPhone : touche « aA » dans la barre d\'adresse → Réglages du site web → Microphone → Autoriser. Vérifie aussi Réglages → Safari (ou Applications → Safari) → Microphone → Demander. Puis recharge la page et réessaie.';
+  if(n==='NotFoundError')return 'Aucun micro trouvé sur cet appareil.';
+  if(n==='NotReadableError'||n==='AbortError')return 'Le micro est déjà utilisé par une autre appli (appel, enregistrement…). Ferme-la puis réessaie.';
+  return `Impossible d'ouvrir le micro (${n||'erreur inconnue'}). Recharge la page et réessaie.`}
 async function micStart(){
   const P=$('prog');
-  if(!navigator.mediaDevices?.getUserMedia){P.textContent=inFrame?'Le micro est bloqué à l\'intérieur de Claude. Ouvre la version autonome de l\'appli pour l\'utiliser, ou choisis un fichier.':'Ce navigateur ne donne pas accès au micro (il faut une page en https).';return}
+  if(!navigator.mediaDevices?.getUserMedia){P.textContent=inFrame?BLOCKED:'Ce navigateur ne donne pas accès au micro ici (il faut une page en https).';return}
   initAudio();if(playing)stop();
+  setSession('play-and-record');
   let stream;
   try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
-  catch(e){P.textContent=inFrame?'Le micro est bloqué à l\'intérieur de Claude. Ouvre la version autonome de l\'appli pour l\'utiliser, ou choisis un fichier.':'Accès au micro refusé : autorise-le dans les réglages du navigateur pour ce site, puis réessaie.';return}
+  catch(e){
+    if(e&&(e.name==='OverconstrainedError'||e.name==='TypeError')){try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e2){e=e2}}
+    if(!stream){setSession('playback');P.textContent=micError(e);return}}
   if(ctx.state!=='running')await ctx.resume().catch(()=>{});
   const dec=ctx.sampleRate>32000?2:1,sr=ctx.sampleRate/dec,cap=Math.floor(30*sr);
   const src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(4096,1,1),z=ctx.createGain();z.gain.value=0;
@@ -528,7 +539,7 @@ async function micStart(){
 }
 function micStop(){if(!mic)return;const m=mic;mic=null;clearInterval(m.iv);cancelAnimationFrame(m.raf);
   try{m.src.disconnect();m.proc.disconnect();m.z.disconnect()}catch(e){}
-  for(const t of m.stream.getTracks())t.stop();
+  for(const t of m.stream.getTracks())t.stop();setSession('playback');
   $('micB').setAttribute('aria-pressed','false');$('micL').textContent='Écouter au micro';$('meter').hidden=true;$('pick').classList.remove('busy');
   $('prog').textContent=tRes||kRes?'Micro arrêté. Derniers résultats affichés ci-dessous.':'Micro arrêté.'}
 $('micB').addEventListener('click',()=>mic?micStop():micStart());
