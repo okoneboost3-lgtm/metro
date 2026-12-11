@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Métronome</title>
-<meta name="claude:search" content="Métronome en ligne pensé pour le téléphone : tempo en BPM réglable au dix-millième avec un pas choisi pour les boutons, curseur, tap tempo, temps par mesure, subdivisions, accents, mesures muettes, bouton muet et volume. Un module écoute au micro en direct ou importe un morceau audio pour détecter son BPM et sa tonalité (majeur ou mineur, notation Camelot) avec un profil de notes façon clavier. Aiguille de métronome qui bat la mesure, gros chiffres, orange signal sur fond clair ou sombre.">
+<meta name="claude:search" content="Métronome en ligne pensé pour le téléphone : tempo en BPM réglable au dix-millième avec un pas choisi pour les boutons, curseur, tap tempo, temps par mesure, subdivisions, accents, mesures muettes, bouton muet et volume. Un module écoute au micro en direct ou importe un morceau audio pour détecter son BPM et sa tonalité, et peut régler le métronome tout seul sur le tempo trouvé (majeur ou mineur, notation Camelot) avec un profil de notes façon clavier. Aiguille de métronome qui bat la mesure, gros chiffres, orange signal sur fond clair ou sombre.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -142,6 +142,7 @@ input[type=range]{width:100%;height:32px;accent-color:var(--acc);margin:0}
 .pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:16px}
 .pick:focus-within{outline:3px solid var(--acc);outline-offset:2px}
 .pick.busy{opacity:.45;pointer-events:none}
+.swl{font-weight:600;font-size:16px;line-height:1.25}
 .btns{display:flex;flex-wrap:wrap;gap:10px}
 .micb{height:56px;padding:0 20px;border-radius:16px;border:0;background:var(--acc);color:#fff;font-weight:600;font-size:17px;display:inline-flex;align-items:center;gap:8px}
 .micb svg{width:22px;height:22px}
@@ -178,6 +179,7 @@ input[type=range]{width:100%;height:32px;accent-color:var(--acc);margin:0}
     </div>
   </div>
   <div class="meter" id="meter" hidden aria-hidden="true"><i id="meterI"></i></div>
+  <label class="sw"><input type="checkbox" id="autoT"><span class="swl">Régler le métronome automatiquement sur le tempo détecté</span></label>
   <p class="prog" id="prog" aria-live="polite">Aucun fichier analysé pour l'instant.</p>
   <audio id="player" controls hidden></audio>
   <div class="res">
@@ -206,12 +208,12 @@ const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const r4=v=>Math.round(v*1e4)/1e4;
 const fmt=v=>String(r4(v)).replace('.',',');
 
-const S={bpm:100,beats:4,sub:1,acc:[2,1,1,1],snd:'clic',vol:80,tr:false,pb:2,mb:2,step:1};
+const S={bpm:100,beats:4,sub:1,acc:[2,1,1,1],snd:'clic',vol:80,tr:false,pb:2,mb:2,step:1,auto:true};
 try{const o=JSON.parse(localStorage.getItem('metro.v1')||'null');if(o&&typeof o==='object')Object.assign(S,o)}catch(e){}
 S.bpm=clamp(r4(+S.bpm)||100,20,300);S.beats=clamp(Math.round(+S.beats)||4,1,12);
 if(!SUBN[S.sub])S.sub=1;if(!TONES[S.snd])S.snd='clic';S.vol=clamp(+S.vol||0,0,150);
 if(!PAS.includes(+S.step))S.step=1;S.step=+S.step;
-S.pb=clamp(+S.pb||2,1,16);S.mb=clamp(+S.mb||2,1,16);S.tr=!!S.tr;
+S.pb=clamp(+S.pb||2,1,16);S.mb=clamp(+S.mb||2,1,16);S.tr=!!S.tr;S.auto=S.auto!==false;
 if(!Array.isArray(S.acc))S.acc=[2];S.acc=S.acc.map(v=>[0,1,2].includes(v)?v:1);
 const save=()=>{try{localStorage.setItem('metro.v1',JSON.stringify(S))}catch(e){}};
 let M=false;
@@ -242,7 +244,7 @@ function ui(){
   $('wt').setAttribute('y',(36+(S.bpm-20)/280*92).toFixed(1));
   $('o-beats').textContent=S.beats;$('o-pb').textContent=S.pb;$('o-mb').textContent=S.mb;
   $('sig').textContent=`${S.beats} temps · ${SUBN[S.sub]}`;
-  $('vol').value=S.vol;$('volO').textContent=`${S.vol} %`;$('trOn').checked=S.tr;$('trn').hidden=!S.tr;
+  $('vol').value=S.vol;$('volO').textContent=`${S.vol} %`;$('trOn').checked=S.tr;$('trn').hidden=!S.tr;$('autoT').checked=S.auto;
   $('mute').setAttribute('aria-pressed',String(M));$('muteL').textContent=M?'Muet':'Son';stage.classList.toggle('hush',M);
   for(const [id,k] of [['sub','sub'],['snd','snd'],['pas','step']])for(const b of $(id).children)b.setAttribute('aria-pressed',String(b.dataset.v===String(S[k])));
 }
@@ -353,6 +355,7 @@ $('snd').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   if(!playing){initAudio();voice(ctx.currentTime+.02,0)}});
 $('vol').addEventListener('input',e=>{S.vol=+e.target.value;if(M)M=false;if(master)master.gain.value=gainOf();ui();save()});
 $('trOn').addEventListener('change',e=>{S.tr=e.target.checked;ui();save()});
+$('autoT').addEventListener('change',e=>{S.auto=e.target.checked;save();applyT()});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k,d=+b.dataset.d;
   if(k==='beats'){S.beats=clamp(S.beats+d,1,12);fixAcc();renderBeats();if(step>=S.beats*S.sub){step=0;bar++}}
   else S[k]=clamp(S[k]+d,1,16);
@@ -439,11 +442,12 @@ const CAM=[[8,3,10,5,12,7,2,9,4,11,6,1],[5,12,7,2,9,4,11,6,1,8,3,10]];
 const KL=['Do','♯','Ré','♯','Mi','Fa','♯','Sol','♯','La','♯','Si'],BLK=[1,3,6,8,10];
 const SCALE=[[0,2,4,5,7,9,11],[0,2,3,5,7,8,10]];
 const kname=k=>`${FR[k.mode][k.t]} ${k.mode?'mineur':'majeur'}`;
-let tRes=null,kRes=null,url=null;
+let tRes=null,kRes=null,url=null,tMult=1;
+function applyT(){if(!S.auto||!tRes)return false;const v=Math.round(tRes.bpm*100)/100;if(v<20||v>300)return false;if(Math.abs(v-S.bpm)>=.005)setBpm(v);return true}
 function renderKeys(){const k=kRes?.res[0],ch=kRes?.ch||[];
   $('keys').innerHTML=KL.map((l,i)=>{const rel=k?(i-k.t+12)%12:-1,cl=['key',BLK.includes(i)?'blk':'',k&&SCALE[k.mode].includes(rel)?'sc':'',rel===0?'tn':''].join(' ');
     return `<div class="${cl}"><span><i style="height:${Math.round((ch[i]||0)*100)}%"></i></span>${l}</div>`}).join('')}
-function renderT(){const ok=!!tRes;$('tBpm').textContent=ok?tRes.bpm.toFixed(2).replace('.',','):'—';
+function renderT(){const ok=!!tRes;$('tBpm').textContent=ok?(Math.round(tRes.bpm*100)/100).toFixed(2).replace('.',','):'—';
   for(const id of ['half','dbl','useT'])$(id).disabled=!ok;
   if(ok)$('tConf').textContent=tRes.conf>.3?'Pulsation nette.':tRes.conf>.15?'Pulsation correcte, vérifie à l\'oreille.':'Pulsation floue : vérifie à l\'oreille, ou essaie ÷ 2 / × 2.'}
 function renderK(){const k=kRes?.res[0];$('tonic').disabled=!k;
@@ -461,7 +465,7 @@ async function toMono(ab){
 }
 $('file').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;
-  const P=$('prog'),say=s=>{P.textContent=s},pk=$('pick');pk.classList.add('busy');
+  const P=$('prog'),say=s=>{P.textContent=s},pk=$('pick');pk.classList.add('busy');tMult=1;
   try{
     if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(f);const pl=$('player');pl.src=url;pl.hidden=false;
     say(`Lecture de « ${f.name} »…`);initAudio();
@@ -469,15 +473,15 @@ $('file').addEventListener('change',async e=>{
     say('Préparation du signal…');await pause();
     const {x,sr}=await toMono(ab);
     const {env,fps}=await onsetEnv(x,sr,p=>say(`Recherche du tempo… ${Math.round(p*100)} %`));
-    tRes=tempoFrom(env,fps);renderT();
+    tRes=tempoFrom(env,fps);if(tRes)tRes.bpm*=tMult;renderT();if(applyT())$('tConf').textContent+=' Métronome réglé.';
     kRes=await keyFrom(x,sr,p=>say(`Recherche de la tonalité… ${Math.round(p*100)} %`));renderK();
     const mm=Math.floor(ab.duration/60),ss=String(Math.round(ab.duration%60)).padStart(2,'0');
     say(tRes||kRes?`Analysé : « ${f.name} » (${mm} min ${ss})${ab.duration>240?', sur les 4 minutes du milieu':''}.`:'Le morceau est trop court ou trop silencieux pour être analysé.');
   }catch(err){say('Impossible de lire ce fichier ici. Essaie un mp3, m4a ou wav.')}
   finally{pk.classList.remove('busy');e.target.value=''}
 });
-$('half').addEventListener('click',()=>{if(tRes&&tRes.bpm/2>=20){tRes.bpm/=2;renderT()}});
-$('dbl').addEventListener('click',()=>{if(tRes&&tRes.bpm*2<=300){tRes.bpm*=2;renderT()}});
+$('half').addEventListener('click',()=>{if(tRes&&tRes.bpm/2>=20){tRes.bpm/=2;tMult/=2;renderT();applyT()}});
+$('dbl').addEventListener('click',()=>{if(tRes&&tRes.bpm*2<=300){tRes.bpm*=2;tMult*=2;renderT();applyT()}});
 $('useT').addEventListener('click',()=>{if(!tRes)return;setBpm(Math.round(tRes.bpm*100)/100);stage.scrollIntoView({behavior:RM?'auto':'smooth',block:'start'})});
 $('tonic').addEventListener('click',()=>{const k=kRes?.res[0];if(!k)return;initAudio();
   const t=ctx.currentTime+.02,fq=440*2**((k.t-9)/12),g=ctx.createGain();g.connect(comp);
@@ -494,8 +498,10 @@ async function micTick(){
   mic.busy=true;
   try{const x=snap(),{env,fps}=await onsetEnv(x,mic.sr),t=tempoFrom(env,fps),k=await keyFrom(x,mic.sr);if(!mic)return;
     if(t){mic.hist.push(t.bpm);if(mic.hist.length>5)mic.hist.shift();const h=[...mic.hist].sort((a,b)=>a-b),med=h[h.length>>1];
-      tRes={bpm:Math.abs(t.bpm-med)<1?t.bpm:med,conf:t.conf};renderT();
-      const spread=h[h.length-1]-h[0];$('tConf').textContent=mic.hist.length<3?'Premières mesures, ça va se préciser…':spread<1?'Stable sur les dernières secondes.':'Encore instable : laisse jouer un peu.'}
+      tRes={bpm:(Math.abs(t.bpm-med)<1?t.bpm:med)*tMult,conf:t.conf};renderT();
+      const spread=h[h.length-1]-h[0],stable=mic.hist.length>=3&&spread<1;
+      $('tConf').textContent=mic.hist.length<3?'Premières mesures, ça va se préciser…':stable?'Stable sur les dernières secondes.':'Encore instable : laisse jouer un peu.';
+      if(stable&&applyT())$('tConf').textContent+=' Métronome réglé automatiquement.'}
     if(k){kRes=k;renderK()}
     P.textContent=`Micro : analyse des ${Math.round(x.length/mic.sr)} dernières secondes, mise à jour en continu.`}
   catch(e){}finally{if(mic)mic.busy=false}
@@ -516,7 +522,7 @@ async function micStart(){
     for(let i=0;i+dec<=d.length;i+=dec){let v=0;for(let j=0;j<dec;j++)v+=d[i+j];v/=dec;m.buf[m.w]=v;m.w=(m.w+1)%m.cap;if(m.filled<m.cap)m.filled++;const a=v<0?-v:v;if(a>pk)pk=a}
     m.lvl=Math.max(pk,m.lvl*.8)};
   src.connect(proc);proc.connect(z);z.connect(ctx.destination);
-  tRes=null;kRes=null;renderT();renderK();$('player').hidden=true;
+  tRes=null;kRes=null;tMult=1;renderT();renderK();$('player').hidden=true;
   mic.iv=setInterval(micTick,1500);micTick();
   $('micB').setAttribute('aria-pressed','true');$('micL').textContent='Arrêter le micro';$('meter').hidden=false;$('pick').classList.add('busy');micMeter();
 }
